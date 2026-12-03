@@ -334,7 +334,15 @@ namespace dxvk {
     allocationInfo.resourceCookie = cookie();
     allocationInfo.properties = m_properties;
     allocationInfo.mode = mode;
-    allocationInfo.handleType = m_info.sharing.type;
+    /* The allocation path also creates a KMT/NT handle for this type.  Keep
+     * it disabled when the Vulkan device cannot satisfy the external-memory
+     * query: canShareImage() deliberately leaves m_shared false in that
+     * case, and calling the Win32 handle entry point would dereference an
+     * unavailable device function.  The image remains usable through the
+     * normal copy path. */
+    allocationInfo.handleType = m_shared
+      ? m_info.sharing.type
+      : VK_EXTERNAL_MEMORY_HANDLE_TYPE_FLAG_BITS_MAX_ENUM;
 
     if (m_info.transient)
       allocationInfo.mode.set(DxvkAllocationMode::NoDedicated);

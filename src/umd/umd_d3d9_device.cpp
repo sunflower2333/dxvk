@@ -38,6 +38,10 @@ struct Surface {
   dxvk::umd::D3D9SurfaceDesc desc;
   std::unique_ptr<dxvk::umd::RuntimeAllocation> present;
   std::unique_ptr<dxvk::umd::D3D9SurfaceResource> backend;
+  // Present readback is fixed-size for the lifetime of this render target.
+  // Keep the tightly packed CPU buffer with the surface so each frame does not
+  // allocate and release another full-screen vector.
+  std::vector<uint8_t> presentPixels;
   bool locked = false, notifyOnly = false;
 };
 struct Resource {
@@ -394,11 +398,10 @@ HRESULT APIENTRY present(HANDLE handle, const D3DDDIARG_PRESENT* args) {
     if (!device.memory.available9()) return D3DERR_NOTAVAILABLE;
     HRESULT hr = result(device.backend->flush());
     if (FAILED(hr)) return hr;
-    std::vector<uint8_t> pixels;
-    hr = result(device.backend->readSurface(*surface.backend, pixels));
+    hr = result(device.backend->readSurface(*surface.backend, surface.presentPixels));
     if (FAILED(hr)) return hr;
     const uint64_t size = uint64_t(surface.desc.width) * surface.desc.height * 4;
-    if (size != pixels.size()) return E_FAIL;
+    if (size != surface.presentPixels.size()) return E_FAIL;
     const auto runtime = device.gpu->backend();
     hr = result(runtime.create.callbacks->status(runtime.create.owner));
     if (FAILED(hr)) return hr;
@@ -413,7 +416,7 @@ HRESULT APIENTRY present(HANDLE handle, const D3DDDIARG_PRESENT* args) {
     }
     // Readback is complete and unmapped before any caller-thread publication
     // callback. The DDI owns these tightly packed bytes throughout the copy.
-    hr = result(device.memory.upload(*surface.present, pixels.data(), surface.desc.width * 4));
+    hr = result(device.memory.upload(*surface.present, surface.presentPixels.data(), surface.desc.width * 4));
     if (FAILED(hr)) return hr;
     hr = result(runtime.create.callbacks->status(runtime.create.owner));
     if (FAILED(hr)) return hr;

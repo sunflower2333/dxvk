@@ -423,9 +423,11 @@ HRESULT D3D9Backend::readSurface(D3D9SurfaceResource& resource, std::vector<uint
   }
   const HRESULT copied = m_state->d3d->GetRenderTargetData(state.surface.ptr(), state.readback.ptr());
   if (copied != S_OK) return FAILED(copied) ? copied : E_FAIL;
-  // Allocate before locking; an allocation exception must not leave a map.
   const UINT row = desc.width * 4;
-  std::vector<uint8_t> pixels(size_t(row) * desc.height);
+  // The caller may retain this vector across frames. Resize only when the
+  // render target changes size, avoiding a full-screen allocation on every
+  // D3D9 Present.
+  output.resize(size_t(row) * desc.height);
   D3DLOCKED_RECT map = {};
   const HRESULT locked = state.readback->LockRect(&map, nullptr, D3DLOCK_READONLY);
   if (FAILED(locked)) return locked;
@@ -433,10 +435,10 @@ HRESULT D3D9Backend::readSurface(D3D9SurfaceResource& resource, std::vector<uint
   const uint64_t extent = map.Pitch > 0 ? uint64_t(UINT(map.Pitch)) * (desc.height - 1) + row : 0;
   if (hr == S_OK && (!map.pBits || map.Pitch < INT(row)
       || extent > UINTPTR_MAX - reinterpret_cast<uintptr_t>(map.pBits))) hr = E_FAIL;
-  if (hr == S_OK) copyRows(pixels.data(), row, map.pBits, UINT(map.Pitch), row, desc.height);
+  if (hr == S_OK) copyRows(output.data(), row, map.pBits, UINT(map.Pitch), row, desc.height);
   const HRESULT unlocked = state.readback->UnlockRect();
   if (unlocked != S_OK) return FAILED(unlocked) ? unlocked : E_FAIL;
-  if (hr == S_OK) output = std::move(pixels);
+  if (FAILED(hr)) output.clear();
   return hr;
 }
 

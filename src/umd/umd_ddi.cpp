@@ -462,6 +462,10 @@ struct PresentSurface {
     return native ? *native : shared ? shared->allocation : allocation;
   }
   ComPtr<ID3D11Texture2D> readback;
+  // Ordinary non-MSAA Present reuses these fixed source/readback objects.
+  // Keep the CopyResource recording with them; MSAA resolve uses a temporary
+  // source and remains on the generic per-call transfer path below.
+  ComPtr<ID3D11CommandList> readbackCopy;
   std::atomic<bool> active{false};
 };
 struct Resource {
@@ -3629,15 +3633,18 @@ HRESULT publishPresentData(Device* device, DXGI_DDI_HRESOURCE storage, bool prim
       if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
       if (!resolved) return E_FAIL;
     }
-    hr = dxvk::umd::submitPrivateTransfer(backend.Get(), context.Get(), stillLive,
-      [&](ID3D11DeviceContext* commands) -> HRESULT {
-        if (resolved) {
+    if (resolved) {
+      hr = dxvk::umd::submitPrivateTransfer(backend.Get(), context.Get(), stillLive,
+        [&](ID3D11DeviceContext* commands) -> HRESULT {
           commands->ResolveSubresource(resolved.Get(), 0, source.Get(), 0, dxvk::umd::bltLinearFormat(format));
           if (!stillLive()) return DXGI_ERROR_DEVICE_REMOVED;
-        }
-        commands->CopyResource(readback.Get(), resolved ? resolved.Get() : source.Get());
-        return stillLive() ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
-      });
+          commands->CopyResource(readback.Get(), resolved.Get());
+          return stillLive() ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
+        });
+    } else {
+      hr = dxvk::umd::submitPrivateCopy(backend.Get(), context.Get(), stillLive,
+        readback.Get(), source.Get(), surface->readbackCopy);
+    }
     if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
     D3D11_MAPPED_SUBRESOURCE map = {};
     // Synchronous Map is the GPU completion barrier before any guest CPU

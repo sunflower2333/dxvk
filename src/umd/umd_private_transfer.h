@@ -32,4 +32,34 @@ inline HRESULT submitPrivateTransfer(ID3D11Device* device, ID3D11DeviceContext* 
   return live() ? device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED;
 }
 
+// A readback surface keeps the same source and destination D3D objects across
+// Present calls. Replay its fixed CopyResource list after first recording;
+// callers still own the completion Map and any runtime publication that
+// follows it. The cached list must only be used while those objects remain
+// unchanged.
+template<typename Live>
+inline HRESULT submitPrivateCopy(ID3D11Device* device, ID3D11DeviceContext* context,
+    const Live& live, ID3D11Texture2D* destination, ID3D11Texture2D* source,
+    Microsoft::WRL::ComPtr<ID3D11CommandList>& list) {
+  using Microsoft::WRL::ComPtr;
+  if (!device || !context || !destination || !source
+      || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+    return E_INVALIDARG;
+  if (!live()) return DXGI_ERROR_DEVICE_REMOVED;
+  if (!list) {
+    ComPtr<ID3D11DeviceContext> commands;
+    HRESULT hr = device->CreateDeferredContext(0, &commands);
+    if (!live()) return DXGI_ERROR_DEVICE_REMOVED;
+    if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
+    if (!commands) return E_FAIL;
+    commands->CopyResource(destination, source);
+    hr = commands->FinishCommandList(FALSE, &list);
+    if (!live()) return DXGI_ERROR_DEVICE_REMOVED;
+    if (hr != S_OK) return FAILED(hr) ? hr : E_FAIL;
+    if (!list) return E_FAIL;
+  }
+  context->ExecuteCommandList(list.Get(), TRUE);
+  return live() ? device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED;
+}
+
 }
